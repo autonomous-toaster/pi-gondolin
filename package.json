@@ -1,0 +1,38 @@
+{
+  "name": "@autonomous-toaster/pi-gondolin",
+  "version": "0.1.0",
+  "description": "Gondolin sandbox VM extension for Pi — local Alpine VMs and remote host-managed VMs",
+  "type": "module",
+  "files": [
+    "extensions",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "cd extensions && tsc",
+    "clean": "rm -rf extensions/dist"
+  },
+  "pi": {
+    "extensions": ["./extensions/*.ts", "!./extensions/*.test.ts"]
+  },
+  "keywords": ["pi-package", "gondolin", "sandbox", "vm"],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/autonomous-toaster/pi-gondolin"
+  },
+  "dependencies": {
+    "@earendil-works/gondolin": "^0.5.0"
+  },
+  "optionalDependencies": {
+    "@autonomous-toaster/pi-gondolin-vfs-environment": "^0.1.0",
+    "@autonomous-toaster/pi-gondolin-vfs-secrets": "^0.1.0"
+  },
+  "peerDependencies": {
+    "@mariozechner/pi-coding-agent": "*",
+    "@mariozechner/pi-tui": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.35",
+    "typescript": "^5.9.3"
+  }
+}
