@@ -12,7 +12,7 @@
     "clean": "rm -rf extensions/dist"
   },
   "pi": {
-    "extensions": ["./extensions/*.ts", "!./extensions/*.test.ts"]
+    "extensions": ["./extensions", "!./extensions/config.test.ts"]
   },
   "keywords": ["pi-package", "gondolin", "sandbox", "vm"],
   "license": "MIT",
