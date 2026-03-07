@@ -12,6 +12,8 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import fs from "node:fs";
+import os from "node:os";
+import { fileURLToPath } from "node:url";
 import {
   RealFSProvider,
   ReadonlyProvider,
@@ -96,6 +98,21 @@ function extractHostname(url: string): string {
 }
 
 // ---------------------------------------------------------------------------
+// Helper function to get pi package paths
+// ---------------------------------------------------------------------------
+
+function getPiPackagePaths(): string[] {
+  const settingsPath = path.join(os.homedir(), ".pi", "agent", "settings.json");
+  if (!fs.existsSync(settingsPath)) return [];
+  const settings = JSON.parse(fs.readFileSync(settingsPath, "utf-8"));
+  const settingsDir = path.dirname(settingsPath);
+  return (settings.packages ?? []).map((p: string) => {
+    const absPath = path.isAbsolute(p) ? p : path.resolve(settingsDir, p);
+    return absPath;
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Main builder
 // ---------------------------------------------------------------------------
 
@@ -135,9 +152,13 @@ export async function buildVMOptions(ctx: VMCreationContext): Promise<BuildVMOpt
   // =======================================================================
   // Step 3 — Discover and instantiate all VFS providers
   // =======================================================================
-  const { instances, warnings: vfsWarnings, errors: vfsErrors } = instantiateVFSProviders(config);
-  vfsWarnings.forEach(w => warnings.push(w));
-  vfsErrors.forEach(e => warnings.push(`VFS [${e.packageName}]: ${e.error}`));
+  const nodeModulesDirs = [
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "node_modules"),
+    ...getPiPackagePaths(),
+  ];
+  const { instances, warnings: vfsWarnings, errors: vfsErrors } = await instantiateVFSProviders(config, nodeModulesDirs);
+  vfsWarnings.forEach((w) => warnings.push(w));
+  vfsErrors.forEach((e) => warnings.push(`VFS [${e.packageName}]: ${e.error}`));
 
   // =======================================================================
   // Step 4 — Pull secret names from VFS providers, generate placeholders

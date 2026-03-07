@@ -107,33 +107,57 @@ export interface VFSInstantiationResult {
 // ---------------------------------------------------------------------------
 
 /** Scan node_modules for gondolin-vfs-* packages */
-function findVFSPackages(nodeModulesDir: string): string[] {
+function findVFSPackages(nodeModulesDirs: string[]): string[] {
   const found: string[] = [];
-  if (!fs.existsSync(nodeModulesDir)) return found;
-
-  for (const entry of fs.readdirSync(nodeModulesDir, { withFileTypes: true })) {
-    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-
-    if (entry.name.startsWith("gondolin-vfs-")) {
-      found.push(path.join(nodeModulesDir, entry.name));
+  for (const dir of nodeModulesDirs) {
+    if (!fs.existsSync(dir)) {
+      // Log warning for invalid paths
+      continue;
     }
 
-    // Scoped packages: @org/gondolin-vfs-*
-    if (entry.name.startsWith("@")) {
-      const scopeDir = path.join(nodeModulesDir, entry.name);
-      try {
-        for (const scoped of fs.readdirSync(scopeDir, { withFileTypes: true })) {
-          if (scoped.name.startsWith("gondolin-vfs-") && (scoped.isDirectory() || scoped.isSymbolicLink())) {
-            found.push(path.join(scopeDir, scoped.name));
+    // Check if the directory itself contains a gondolin-vfs.json file
+    const manifestPath = path.join(dir, "gondolin-vfs.json");
+    if (fs.existsSync(manifestPath)) {
+      found.push(dir);
+      continue;
+    }
+
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+
+      if (entry.name.startsWith("gondolin-vfs-") || entry.name.startsWith("pi-gondolin-vfs-")) {
+        found.push(path.join(dir, entry.name));
+      }
+
+      // Scoped packages: @org/gondolin-vfs-* or @org/pi-gondolin-vfs-*
+      if (entry.name.startsWith("@")) {
+        const scopeDir = path.join(dir, entry.name);
+        try {
+          for (const scoped of fs.readdirSync(scopeDir, { withFileTypes: true })) {
+            if ((scoped.name.startsWith("gondolin-vfs-") || scoped.name.startsWith("pi-gondolin-vfs-")) && (scoped.isDirectory() || scoped.isSymbolicLink())) {
+              found.push(path.join(scopeDir, scoped.name));
+            }
           }
-        }
-      } catch { /* ignore */ }
+        } catch { /* ignore */ }
+      }
     }
   }
 
+  // Handle duplicates (last win)
+  const seen = new Set<string>();
+  const uniquePackages: string[] = [];
+  for (const pkg of found.reverse()) {
+    const name = pkg.split(path.sep).pop() ?? pkg;
+    if (!seen.has(name)) {
+      seen.add(name);
+      uniquePackages.push(pkg);
+    }
+  }
+  uniquePackages.reverse();
+
   // Sort alphabetically for deterministic discovery order
-  found.sort();
-  return found;
+  uniquePackages.sort();
+  return uniquePackages;
 }
 
 function loadManifest(packagePath: string): VFSManifest | null {
@@ -178,18 +202,18 @@ function resolveBaseDir(): string {
  * vm-builder calls this first, then does secret registration, then calls
  * buildVFSMounts() to get the final mount map.
  */
-export function instantiateVFSProviders(
+export async function instantiateVFSProviders(
   config: GondolinConfig,
-  nodeModulesDir?: string
-): VFSInstantiationResult {
+  nodeModulesDirs?: string[]
+): Promise<VFSInstantiationResult> {
   const result: VFSInstantiationResult = {
     instances: [],
     warnings: [],
     errors: [],
   };
 
-  const nmDir = nodeModulesDir ?? path.join(resolveBaseDir(), "node_modules");
-  const packagePaths = findVFSPackages(nmDir);
+  const dirs = nodeModulesDirs ?? [path.join(resolveBaseDir(), "node_modules")];
+  const packagePaths = findVFSPackages(dirs);
 
   if (packagePaths.length === 0) return result;
 
@@ -226,7 +250,7 @@ export function instantiateVFSProviders(
     }
 
     // Load factory
-    const factoryPath = path.join(packagePath, manifest.factory);
+    const factoryPath = path.resolve(packagePath, manifest.factory);
     if (!fs.existsSync(factoryPath)) {
       result.errors.push({ packageName, error: `factory not found: ${manifest.factory}` });
       continue;
@@ -234,8 +258,8 @@ export function instantiateVFSProviders(
 
     let provider: VirtualProvider;
     try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const mod = require(factoryPath);
+      // Use dynamic import for ES modules
+      const mod = await import(factoryPath);
       const factory = mod.default ?? mod;
       if (typeof factory !== "function") {
         result.errors.push({ packageName, error: "factory is not a function" });
@@ -283,11 +307,11 @@ export function buildVFSMounts(
  * Does NOT support secret registration — use instantiateVFSProviders +
  * buildVFSMounts for that.
  */
-export function loadExternalVFSProviders(
+export async function loadExternalVFSProviders(
   config: GondolinConfig,
-  nodeModulesDir?: string
-): VFSDiscoveryResult {
-  const { instances, warnings, errors } = instantiateVFSProviders(config, nodeModulesDir);
+  nodeModulesDirs?: string[]
+): Promise<VFSDiscoveryResult> {
+  const { instances, warnings, errors } = await instantiateVFSProviders(config, nodeModulesDirs);
   const mounts = buildVFSMounts(instances);
   return { mounts, discovered: instances, warnings, errors };
 }
@@ -304,12 +328,12 @@ export interface AvailableProvider {
   mountPoint: string;
 }
 
-export function listAvailableVFSProviders(
+export async function listAvailableVFSProviders(
   config: GondolinConfig,
-  nodeModulesDir?: string
-): AvailableProvider[] {
-  const nmDir = nodeModulesDir ?? path.join(resolveBaseDir(), "node_modules");
-  const packagePaths = findVFSPackages(nmDir);
+  nodeModulesDirs?: string[]
+): Promise<AvailableProvider[]> {
+  const dirs = nodeModulesDirs ?? [path.join(resolveBaseDir(), "node_modules")];
+  const packagePaths = findVFSPackages(dirs);
   const result: AvailableProvider[] = [];
 
   for (const packagePath of packagePaths) {

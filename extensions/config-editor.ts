@@ -7,7 +7,22 @@ import type { TUI, Component } from "@mariozechner/pi-tui";
 import { Container, type SettingItem, SettingsList } from "@mariozechner/pi-tui";
 import type { Theme } from "@mariozechner/pi-coding-agent";
 import { getConfig, setConfig, type GondolinConfig } from "./config";
-import { listAvailableVFSProviders } from "./vfs";
+import { listAvailableVFSProviders, type AvailableProvider } from "./vfs";
+import path from "node:path";
+import fs from "node:fs";
+import os from "node:os";
+import { fileURLToPath } from "node:url";
+
+function getPiPackagePaths(): string[] {
+  const settingsPath = path.join(os.homedir(), ".pi", "agent", "settings.json");
+  if (!fs.existsSync(settingsPath)) return [];
+  const settings = JSON.parse(fs.readFileSync(settingsPath, "utf-8"));
+  const settingsDir = path.dirname(settingsPath);
+  return (settings.packages ?? []).map((p: string) => {
+    const absPath = path.isAbsolute(p) ? p : path.resolve(settingsDir, p);
+    return absPath;
+  });
+}
 
 export async function showGondolinSettings(ctx: any): Promise<void> {
   const config = await getConfig();
@@ -428,13 +443,18 @@ async function manageCustomMounts(ctx: any, config: GondolinConfig): Promise<voi
 async function manageVFSProviders(ctx: any, config: GondolinConfig): Promise<void> {
   const providers = listAvailableVFSProviders(config);
 
-  await ctx.ui.custom((_tui: TUI, theme: Theme, _kb: unknown, done: (result: unknown) => void) => {
+  await ctx.ui.custom(async (_tui: TUI, theme: Theme, _kb: unknown, done: (result: unknown) => void) => {
+    const nodeModulesDirs = [
+      path.join(path.dirname(fileURLToPath(import.meta.url)), "node_modules"),
+      ...getPiPackagePaths(),
+    ];
+    const providers = await listAvailableVFSProviders(config, nodeModulesDirs);
     const items: SettingItem[] = [];
 
     if (providers.length === 0) {
       items.push({
         id: "__none__",
-        label: "(no gondolin-vfs-* packages found in node_modules)",
+        label: "(no gondolin-vfs-* packages found)",
         currentValue: "",
       });
     } else {
@@ -489,7 +509,7 @@ function buildProviderSubmenu(
   theme: Theme,
   ctx: any,
   config: GondolinConfig,
-  provider: ReturnType<typeof listAvailableVFSProviders>[number],
+  provider: AvailableProvider,
   done: (selectedValue?: string) => void,
   outerDone: (result: unknown) => void
 ): Component {
